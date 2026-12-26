@@ -1,0 +1,295 @@
+// MorepesokCoffee — Gerçek Zamanlı Müşteri Sipariş Takip Ekranı
+(function () {
+  'use strict';
+
+  const App = window.MorepesokApp;
+
+  const STATUS_META = {
+    yeni: {
+      step: 1,
+      title: 'Siparişiniz Alındı.',
+      desc: 'Siparişiniz baristamıza iletildi, en kısa sürede onaylanacak.',
+      css: 's-yeni'
+    },
+    alindi: {
+      step: 1,
+      title: 'Siparişiniz Alındı.',
+      desc: 'Siparişiniz onaylandı ve sıraya alındı.',
+      css: 's-alindi'
+    },
+    hazirlaniyor: {
+      step: 2,
+      title: 'Siparişiniz Hazırlanıyor.',
+      desc: 'Kahveniz ve seçimleriniz sizin için özenle hazırlanıyor.',
+      css: 's-hazirlaniyor'
+    },
+    hazirlandi: {
+      step: 3,
+      title: 'Siparişiniz Hazırlandı.',
+      desc: 'Siparişiniz hazır! Birazdan masanıza servis edilecektir.',
+      css: 's-hazirlandi'
+    },
+    tamamlandi: {
+      step: 4,
+      title: 'Siparişiniz Tamamlandı.',
+      desc: 'Afiyet olsun! MorepesokCoffee’yi tercih ettiğiniz için teşekkür ederiz.',
+      css: 's-tamamlandi'
+    },
+    iptal: {
+      step: 0,
+      title: 'Siparişiniz İptal Edildi.',
+      desc: 'Bir sorun olduğunu düşünüyorsanız lütfen personelimizle iletişime geçin.',
+      css: 's-iptal'
+    }
+  };
+
+  const TRACK_STEPS = [
+    { num: 1, label: 'Siparişiniz Alındı' },
+    { num: 2, label: 'Siparişiniz Hazırlanıyor' },
+    { num: 3, label: 'Siparişiniz Hazırlandı' },
+    { num: 4, label: 'Siparişiniz Tamamlandı' }
+  ];
+
+  const mainEl = document.getElementById('trackingMain');
+  const soundToggleBtn = document.getElementById('soundToggleBtn');
+  const setupBanner = document.getElementById('setupBanner');
+
+  let supabaseClient = null;
+  let currentOrderNumber = null;
+  let currentToken = null;
+  let lastStatus = null;
+  let pollTimer = null;
+  let broadcastChannel = null;
+
+  function updateSoundButton() {
+    const enabled = App.isSoundEnabled();
+    soundToggleBtn.classList.toggle('active', enabled);
+    soundToggleBtn.setAttribute('aria-pressed', String(enabled));
+    soundToggleBtn.innerHTML = enabled
+      ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg><span class="hide-xs">Ses Açık</span>`
+      : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg><span class="hide-xs">Ses Kapalı</span>`;
+  }
+
+  soundToggleBtn.addEventListener('click', () => {
+    const next = !App.isSoundEnabled();
+    App.setSoundEnabled(next);
+    updateSoundButton();
+    if (next) {
+      App.unlockAudio();
+      App.playStatusChime('alindi');
+      App.showToast('Sipariş bildirim sesleri açıldı.');
+    } else {
+      App.showToast('Sipariş bildirim sesleri kapatıldı.');
+    }
+  });
+
+  function formatTimeTr(iso) {
+    if (!iso) return '';
+    try {
+      return new Date(iso).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function renderOrder(order) {
+    const meta = STATUS_META[order.status] || STATUS_META.yeni;
+    const isFinished = order.status === 'tamamlandi' || order.status === 'iptal';
+    const items = Array.isArray(order.items) ? order.items : [];
+
+    const stepsHtml = order.status === 'iptal' ? '' : `
+      <div class="track-steps" aria-label="Sipariş Aşamaları">
+        ${TRACK_STEPS.map(st => {
+          const isDone = st.num < meta.step || (meta.step === 4 && st.num === 4);
+          const isCurrent = st.num === meta.step && meta.step !== 4;
+          const cls = isDone ? 'done' : (isCurrent ? 'current' : '');
+          return `
+            <div class="t-step ${cls}">
+              <div class="t-step-icon">${isDone ? '✓' : st.num}</div>
+              <strong>${App.escapeHtml(st.label)}</strong>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+
+    mainEl.innerHTML = `
+      <article class="track-card">
+        <div class="track-top">
+          <div>
+            <span class="eyebrow">Sipariş Numarası</span>
+            <div class="order-code">${App.escapeHtml(order.order_number)}</div>
+          </div>
+          <span class="live-pill" style="${isFinished ? 'background:var(--beige);color:var(--walnut);' : ''}">
+            ${isFinished ? '' : '<span class="live-dot"></span>'}
+            ${isFinished ? 'Sonuçlandı' : 'Canlı Takip'}
+          </span>
+        </div>
+
+        <div class="status-banner ${meta.css}">
+          <h2>${App.escapeHtml(meta.title)}</h2>
+          <p>${App.escapeHtml(meta.desc)} ${order.updated_at ? '• Son güncelleme: ' + formatTimeTr(order.updated_at) : ''}</p>
+        </div>
+
+        ${stepsHtml}
+
+        <div class="track-meta-grid">
+          <div class="meta-box">
+            <span>Masa</span>
+            <strong>Masa ${App.escapeHtml(order.table_number)}</strong>
+          </div>
+          <div class="meta-box">
+            <span>Kişi Sayısı</span>
+            <strong>${App.escapeHtml(order.guest_count)} Kişi</strong>
+          </div>
+          <div class="meta-box">
+            <span>Sipariş Saati</span>
+            <strong>${formatTimeTr(order.created_at) || '—'}</strong>
+          </div>
+        </div>
+
+        ${order.note ? `<div class="track-note"><strong>Sipariş Notunuz:</strong> ${App.escapeHtml(order.note)}</div>` : ''}
+
+        <div class="track-items-list">
+          ${items.map(it => `
+            <div class="track-item-row">
+              <div><span class="qty">${App.escapeHtml(it.quantity)}×</span> ${App.escapeHtml(it.item_name)}</div>
+              <strong>${App.formatTRY(it.line_total)}</strong>
+            </div>
+          `).join('')}
+        </div>
+
+        <div class="track-total-bar">
+          <span>Toplam Tutar</span>
+          <span>${App.formatTRY(order.total_amount)}</span>
+        </div>
+
+        <div class="track-actions">
+          <a href="siparis.html?masa=${encodeURIComponent(order.table_number)}" class="btn btn-primary">Yeni Sipariş Ver</a>
+          <a href="index.html" class="btn btn-secondary">Anasayfaya Dön</a>
+        </div>
+      </article>
+    `;
+  }
+
+  function renderMissing(message) {
+    mainEl.innerHTML = `
+      <div class="lookup-card">
+        <h1>Sipariş Bulunamadı</h1>
+        <p>${App.escapeHtml(message || 'Aktif bir sipariş bağlantısı bulunamadı. Lütfen QR kodu okutup yeni bir sipariş oluşturun.')}</p>
+        <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
+          <a href="siparis.html" class="btn btn-primary">Sipariş Ver</a>
+          <a href="index.html" class="btn btn-secondary">Anasayfa</a>
+        </div>
+      </div>
+    `;
+  }
+
+  async function fetchOrder(notifyOnChange) {
+    if (!supabaseClient || !currentOrderNumber || !currentToken) return null;
+    const { data, error } = await supabaseClient.rpc('get_order_by_token', {
+      p_order_number: currentOrderNumber,
+      p_tracking_token: currentToken
+    });
+
+    if (error) {
+      console.error('Sipariş sorgu hatası:', error);
+      return null;
+    }
+    if (!data) {
+      renderMissing('Bu sipariş numarası ve takip anahtarı ile eşleşen bir kayıt bulunamadı.');
+      stopPolling();
+      return null;
+    }
+
+    if (notifyOnChange && lastStatus && lastStatus !== data.status) {
+      const meta = STATUS_META[data.status] || STATUS_META.yeni;
+      App.showToast(meta.title, 4500);
+      if (['alindi', 'hazirlaniyor', 'hazirlandi', 'tamamlandi', 'iptal'].includes(data.status)) {
+        App.playStatusChime(data.status);
+      }
+    }
+
+    lastStatus = data.status;
+    renderOrder(data);
+
+    if (data.status === 'tamamlandi' || data.status === 'iptal') {
+      stopPolling();
+    }
+    return data;
+  }
+
+  function stopPolling() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function startRealtimeAndPolling() {
+    // 1) Instant push via Supabase Realtime Broadcast channel scoped strictly to this order's tracking token
+    if (broadcastChannel) {
+      supabaseClient.removeChannel(broadcastChannel);
+    }
+    broadcastChannel = supabaseClient
+      .channel('order:' + currentToken)
+      .on('broadcast', { event: 'status_changed' }, () => {
+        fetchOrder(true);
+      })
+      .subscribe();
+
+    // 2) Güvenli adaptif fallback (5 sn'de bir token doğrulamalı RPC — eski Supabase veya uyku sonrası kopma için)
+    stopPolling();
+    pollTimer = setInterval(() => {
+      if (!document.hidden) fetchOrder(true);
+    }, 5000);
+  }
+
+  async function init() {
+    updateSoundButton();
+
+    const params = new URLSearchParams(window.location.search);
+    currentOrderNumber = (params.get('kod') || '').trim();
+    currentToken = (params.get('t') || '').trim();
+
+    if (!currentOrderNumber || !currentToken) {
+      const saved = App.getActiveOrder();
+      if (saved) {
+        currentOrderNumber = saved.order_number;
+        currentToken = saved.tracking_token;
+        // URL'i yenilemeye dayanıklı hale getir
+        const url = 'takip.html?kod=' + encodeURIComponent(currentOrderNumber) + '&t=' + encodeURIComponent(currentToken);
+        window.history.replaceState({}, '', url);
+      }
+    } else {
+      App.saveActiveOrder({ order_number: currentOrderNumber, tracking_token: currentToken });
+    }
+
+    if (!currentOrderNumber || !currentToken) {
+      renderMissing('Henüz aktif bir siparişiniz görünmüyor. Masanızdan sipariş vererek bu ekrandan anlık takip edebilirsiniz.');
+      return;
+    }
+
+    const sb = await App.getSupabase();
+    if (!sb.configured || !sb.client) {
+      setupBanner.classList.add('visible');
+      renderMissing('Canlı sipariş takibi için Supabase bağlantısı yapılandırılmalıdır.');
+      return;
+    }
+
+    supabaseClient = sb.client;
+    const order = await fetchOrder(false);
+    if (order && order.status !== 'tamamlandi' && order.status !== 'iptal') {
+      startRealtimeAndPolling();
+    }
+  }
+
+  window.addEventListener('beforeunload', () => {
+    stopPolling();
+    if (supabaseClient && broadcastChannel) {
+      supabaseClient.removeChannel(broadcastChannel);
+    }
+  });
+
+  init();
+})();
