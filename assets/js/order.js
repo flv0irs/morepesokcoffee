@@ -4,10 +4,16 @@
 
   const App = window.MorepesokApp;
   const CART_KEY = 'morepesok_cart_v1';
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  function isUuid(value) {
+    return typeof value === 'string' && UUID_RE.test(value.trim());
+  }
 
   const state = {
     supabase: null,
     configured: false,
+    menuLoaded: false,
     tables: [1, 2, 3, 4, 5, 6],
     selectedTable: null,
     qrLocked: false,
@@ -56,7 +62,18 @@
       if (!raw) return;
       const saved = JSON.parse(raw);
       if (saved && typeof saved === 'object') {
-        if (saved.cart && typeof saved.cart === 'object') state.cart = saved.cart;
+        if (saved.cart && typeof saved.cart === 'object') {
+          const clean = {};
+          Object.keys(saved.cart).forEach(rawId => {
+            const id = String(rawId).trim();
+            const qty = parseInt(saved.cart[rawId], 10);
+            if (!id || !Number.isInteger(qty) || qty < 1 || qty > 50) return;
+            // Supabase yapılandırıldıysa UUID olmayan (fallback fb-*) kayıtları hiç alma
+            if (state.configured && !isUuid(id)) return;
+            clean[id] = qty;
+          });
+          state.cart = clean;
+        }
         if (!state.selectedTable && saved.selectedTable >= 1 && saved.selectedTable <= 6) {
           state.selectedTable = Number(saved.selectedTable);
         }
@@ -66,13 +83,53 @@
           orderNoteEl.value = state.note;
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      state.cart = {};
+    }
+  }
+
+  function sanitizeCart(notifyRemoved) {
+    const available = state.items.filter(i => i.is_available !== false && (!state.configured || isUuid(String(i.id))));
+    const validIds = new Set(available.map(i => String(i.id).trim()));
+    let removedCount = 0;
+
+    Object.keys(state.cart).forEach(rawId => {
+      const id = String(rawId).trim();
+      const qty = parseInt(state.cart[rawId], 10);
+      const badQty = !Number.isInteger(qty) || qty < 1 || qty > 50;
+      const badUuid = state.configured && !isUuid(id);
+      const notInMenu = state.menuLoaded && !validIds.has(id);
+
+      if (badQty || badUuid || notInMenu) {
+        delete state.cart[rawId];
+        removedCount += 1;
+      } else if (state.cart[rawId] !== qty || rawId !== id) {
+        delete state.cart[rawId];
+        state.cart[id] = qty;
+      }
+    });
+
+    if (removedCount > 0) {
+      persistCart();
+      if (notifyRemoved) {
+        App.showToast('Güncel menüde bulunmayan eski sepet ürünleri temizlendi.');
+      }
+    }
+    return removedCount;
   }
 
   function persistCart() {
     try {
+      const cleanCart = {};
+      Object.keys(state.cart).forEach(rawId => {
+        const id = String(rawId).trim();
+        const qty = parseInt(state.cart[rawId], 10);
+        if (!Number.isInteger(qty) || qty < 1 || qty > 50) return;
+        if (state.configured && !isUuid(id)) return;
+        cleanCart[id] = qty;
+      });
       localStorage.setItem(CART_KEY, JSON.stringify({
-        cart: state.cart,
+        cart: cleanCart,
         selectedTable: state.selectedTable,
         guestCount: state.guestCount,
         note: state.note
@@ -133,23 +190,18 @@
     `).join('');
   }
 
-  function renderMenu() {
-    const q = App.normalizeTr(state.search.trim());
-    const available = state.items.filter(i => i.is_available !== false);
+  function renderMenuLoading() {
+    menuListEl.innerHTML = `<div class="cart-empty">Güncel menü yükleniyor...</div>`;
+  }
 
-    // Sepette olup satıştan kaldırılmış ürünleri temizle
-    let cartChanged = false;
-    Object.keys(state.cart).forEach(id => {
-      if (!available.some(item => String(item.id) === String(id))) {
-        delete state.cart[id];
-        cartChanged = true;
-      }
-    });
-    if (cartChanged) {
-      persistCart();
-      renderCart();
-      App.showToast('Satıştan kaldırılan bir ürün sepetinizden çıkarıldı.');
+  function renderMenu() {
+    if (!state.menuLoaded && state.configured) {
+      renderMenuLoading();
+      return;
     }
+
+    const q = App.normalizeTr(state.search.trim());
+    const available = state.items.filter(i => i.is_available !== false && (!state.configured || isUuid(String(i.id))));
 
     const blocks = state.categories
       .filter(cat => state.activeCategory === 'all' || cat.id === state.activeCategory)
@@ -212,12 +264,15 @@
   }
 
   function getCartEntries() {
-    const map = new Map(state.items.map(i => [String(i.id), i]));
+    const map = new Map(state.items.map(i => [String(i.id).trim(), i]));
     const entries = [];
-    Object.keys(state.cart).forEach(id => {
-      const qty = Number(state.cart[id]) || 0;
-      const item = map.get(String(id));
-      if (qty > 0 && item && item.is_available !== false) {
+    Object.keys(state.cart).forEach(rawId => {
+      const id = String(rawId).trim();
+      const qty = parseInt(state.cart[rawId], 10);
+      if (!Number.isInteger(qty) || qty < 1 || qty > 50) return;
+      if (state.configured && !isUuid(id)) return;
+      const item = map.get(id);
+      if (item && item.is_available !== false) {
         entries.push({ item, qty, lineTotal: Number(item.price) * qty });
       }
     });
@@ -255,9 +310,11 @@
     mobileCartSummary.textContent = totalQty + ' ürün' + (state.selectedTable ? ' • Masa ' + state.selectedTable : '');
     mobileCartTotal.textContent = App.formatTRY(totalAmount);
 
-    submitBtn.disabled = state.submitting || totalQty === 0 || !state.selectedTable || !state.configured;
+    submitBtn.disabled = state.submitting || totalQty === 0 || !state.selectedTable || !state.configured || !state.menuLoaded;
     if (!state.configured) {
       submitBtn.textContent = 'Supabase Bağlantısı Bekleniyor';
+    } else if (!state.menuLoaded) {
+      submitBtn.textContent = 'Menü Yükleniyor...';
     } else if (state.submitting) {
       submitBtn.textContent = 'Siparişiniz Gönderiliyor...';
     } else {
@@ -265,8 +322,23 @@
     }
   }
 
-  function changeQty(itemId, delta) {
-    const current = state.cart[itemId] || 0;
+  function changeQty(rawItemId, delta) {
+    const itemId = String(rawItemId || '').trim();
+    if (!itemId) return;
+
+    // Supabase bağlıyken UUID olmayan veya canlı menüde bulunmayan ürünleri sepete alma
+    if (state.configured) {
+      if (!state.menuLoaded) {
+        App.showToast('Lütfen güncel menünün yüklenmesini bekleyin.');
+        return;
+      }
+      if (!isUuid(itemId)) {
+        App.showToast('Geçersiz ürün kimliği engellendi. Sayfayı yenileyin.');
+        return;
+      }
+    }
+
+    const current = parseInt(state.cart[itemId], 10) || 0;
     const next = Math.max(0, Math.min(50, current + delta));
     if (next === 0) {
       delete state.cart[itemId];
@@ -280,27 +352,39 @@
   }
 
   async function loadMenuFromSupabase() {
-    if (!state.supabase) return;
+    if (!state.supabase) return false;
     const [catRes, itemRes] = await Promise.all([
-      state.supabase.from('menu_categories').select('id, title, sort_order').eq('is_active', true).order('sort_order', { ascending: true }),
-      state.supabase.from('menu_items').select('id, category_id, name, description, price, tag, image_url, is_available, sort_order').eq('is_available', true).order('sort_order', { ascending: true })
+      state.supabase
+        .from('menu_categories')
+        .select('id, title, sort_order')
+        .eq('is_active', true)
+        .order('sort_order', { ascending: true }),
+      state.supabase
+        .from('menu_items')
+        .select('id, category_id, name, description, price, tag, image_url, is_available, sort_order')
+        .eq('is_available', true)
+        .order('sort_order', { ascending: true })
     ]);
 
     if (catRes.error || itemRes.error) {
       console.error('Menü yüklenemedi:', catRes.error || itemRes.error);
-      App.showToast('Menü Supabase’den alınırken bir sorun oluştu.');
-      return;
+      state.menuLoaded = false;
+      menuListEl.innerHTML = `<div class="cart-error visible">Menü sunucudan yüklenemedi. Lütfen internet bağlantınızı kontrol edip sayfayı yenileyin.</div>`;
+      renderCart();
+      return false;
     }
 
-    if (Array.isArray(catRes.data) && catRes.data.length > 0) {
-      state.categories = catRes.data;
-    }
-    if (Array.isArray(itemRes.data)) {
-      state.items = itemRes.data;
-    }
+    state.categories = Array.isArray(catRes.data) ? catRes.data : [];
+    // Yalnızca geçerli UUID'li Supabase ürünlerini kabul et (fallback fb-* asla karışmasın)
+    state.items = (Array.isArray(itemRes.data) ? itemRes.data : [])
+      .filter(it => it && isUuid(String(it.id)) && it.is_available !== false);
+    state.menuLoaded = true;
+
+    sanitizeCart(true);
     renderTabs();
     renderMenu();
     renderCart();
+    return true;
   }
 
   function subscribeMenuRealtime() {
@@ -324,17 +408,43 @@
       cartErrorEl.classList.add('visible');
       return;
     }
+    if (!state.menuLoaded) {
+      cartErrorEl.textContent = 'Güncel menü henüz yüklenmedi. Lütfen sayfayı yenileyip tekrar deneyin.';
+      cartErrorEl.classList.add('visible');
+      return;
+    }
     if (!state.selectedTable) {
       cartErrorEl.textContent = 'Lütfen önce bir masa seçin (Masa 1 – Masa 6).';
       cartErrorEl.classList.add('visible');
       tableSelectorWrap.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
+
+    // Gönderim öncesi son kez sepeti temizle ve yalnızca geçerli UUID + tam sayı adet gönder
+    sanitizeCart(false);
     const entries = getCartEntries();
     if (entries.length === 0) {
-      cartErrorEl.textContent = 'Sepetiniz boş. Lütfen en az bir ürün ekleyin.';
+      renderMenu();
+      renderCart();
+      cartErrorEl.textContent = 'Sepetinizde geçerli ürün bulunmuyor. Lütfen menüden tekrar ürün ekleyin.';
       cartErrorEl.classList.add('visible');
       return;
+    }
+
+    const payloadItems = [];
+    for (const e of entries) {
+      const id = String(e.item.id || '').trim();
+      const qty = parseInt(e.qty, 10);
+      if (!isUuid(id) || !Number.isInteger(qty) || qty < 1 || qty > 50) {
+        delete state.cart[e.item.id];
+        persistCart();
+        renderMenu();
+        renderCart();
+        cartErrorEl.textContent = 'Sepette geçersiz bir ürün tespit edildi ve temizlendi. Lütfen tekrar kontrol edip onaylayın.';
+        cartErrorEl.classList.add('visible');
+        return;
+      }
+      payloadItems.push({ menu_item_id: id, quantity: qty });
     }
 
     // Ses iznini kullanıcı tıklamasında aç (takip ekranında bildirim sesi çalışsın)
@@ -344,16 +454,11 @@
     renderCart();
 
     try {
-      // GÜVENLİK: Yalnızca menu_item_id ve quantity gönderilir; fiyat ve toplam sunucuda hesaplanır!
-      const payloadItems = entries.map(e => ({
-        menu_item_id: e.item.id,
-        quantity: e.qty
-      }));
-
+      // GÜVENLİK: Yalnızca UUID menu_item_id ve tam sayı quantity gönderilir; fiyat ve toplam sunucuda hesaplanır!
       const { data, error } = await state.supabase.rpc('create_cafe_order', {
-        p_table_number: state.selectedTable,
-        p_guest_count: state.guestCount,
-        p_note: state.note.trim(),
+        p_table_number: parseInt(state.selectedTable, 10),
+        p_guest_count: parseInt(state.guestCount, 10),
+        p_note: state.note.trim().slice(0, 500),
         p_items: payloadItems
       });
 
@@ -365,7 +470,6 @@
       }
 
       App.saveActiveOrder(data);
-      // Sepeti temizle
       state.cart = {};
       state.note = '';
       try { localStorage.removeItem(CART_KEY); } catch (_) {}
@@ -448,36 +552,40 @@
     cartCardEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
-  // Başlatma
+  // Başlatma — önce Supabase yapılandırmasını kontrol et, fallback'i ASLA canlı menüyle karıştırma
   async function init() {
     const qrTable = parseTableFromUrl();
     if (qrTable) {
       state.selectedTable = qrTable;
       state.qrLocked = true;
     }
-    loadSavedCart();
-    if (qrTable) {
-      state.selectedTable = qrTable;
-      state.qrLocked = true;
-    }
-
-    // Fallback menüyü hemen yükle (ekran boş kalmasın)
-    state.categories = window.MOREPESOK_FALLBACK_CATEGORIES || [];
-    state.items = window.MOREPESOK_FALLBACK_ITEMS || [];
 
     checkActiveOrderBanner();
     renderTables();
     renderGuests();
-    renderTabs();
-    renderMenu();
-    renderCart();
+    renderMenuLoading();
 
     const sb = await App.getSupabase();
     state.supabase = sb.client;
     state.configured = sb.configured;
 
+    // Supabase durumu belli olduktan sonra kayıtlı sepeti güvenli şekilde yükle
+    loadSavedCart();
+    if (qrTable) {
+      state.selectedTable = qrTable;
+      state.qrLocked = true;
+    }
+    renderTables();
+    renderGuests();
+
     if (!sb.configured) {
+      // Yalnızca Supabase yapılandırılmamış yerel önizlemede yerleşik menü kullanılır
+      state.categories = window.MOREPESOK_FALLBACK_CATEGORIES || [];
+      state.items = window.MOREPESOK_FALLBACK_ITEMS || [];
+      state.menuLoaded = true;
       setupBanner.classList.add('visible');
+      renderTabs();
+      renderMenu();
       renderCart();
       return;
     }
@@ -495,7 +603,6 @@
 
     await loadMenuFromSupabase();
     subscribeMenuRealtime();
-    renderCart();
   }
 
   init();
