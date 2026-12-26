@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sipariş Takibi — MorepesokCoffee</title>
+  <meta name="description" content="MorepesokCoffee canlı sipariş takip ekranı. Siparişinizin hazırlanma aşamalarını gerçek zamanlı izleyin." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%232A1D15'/%3E%3Cpath d='M18 26h24v12a12 12 0 0 1-24 0V26z' fill='none' stroke='%23FAF6F0' stroke-width='3'/%3E%3Cline x1='16' y1='52' x2='44' y2='52' stroke='%23C49A6C' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="assets/css/cafe-system.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="container header-inner">
+      <a href="index.html" class="brand" aria-label="MorepesokCoffee Anasayfa">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M17 8h1a4 4 0 1 1 0 8h-1" />
+            <path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8z" />
+            <line x1="6" y1="2" x2="6" y2="4" /><line x1="10" y1="2" x2="10" y2="4" />
+          </svg>
+        </span>
+        <span>Morepesok<span class="brand-accent">Coffee</span></span>
+      </a>
+      <div class="header-actions">
+        <button type="button" class="sound-btn active" id="soundToggleBtn" aria-pressed="true" title="Bildirim sesini aç/kapat"></button>
+        <a href="siparis.html" class="header-link">
+          <span class="hide-sm">Sipariş Ver</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container track-wrap">
+    <div class="setup-banner" id="setupBanner" role="alert" style="margin-bottom:18px;">
+      <strong>Supabase bağlantısı henüz yapılandırılmadı:</strong> Gerçek zamanlı sipariş takibi için <code>SUPABASE_URL</code> ve <code>SUPABASE_ANON_KEY</code> değerlerini ekleyin.
+    </div>
+    <div id="trackingMain" aria-live="polite">
+      <div class="lookup-card">
+        <h1>Sipariş Yükleniyor...</h1>
+        <p>Lütfen bekleyin, sipariş durumunuz alınıyor.</p>
+      </div>
+    </div>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <script src="assets/js/supabase-client.js"></script>
+  <script src="assets/js/tracking.js"></script>
+</body>
+</html>
