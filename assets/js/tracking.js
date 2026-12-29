@@ -58,6 +58,7 @@
   let currentOrderNumber = null;
   let currentToken = null;
   let lastStatus = null;
+  let lastOrder = null;
   let pollTimer = null;
   let broadcastChannel = null;
 
@@ -225,7 +226,7 @@
       errEl.classList.remove('visible');
 
       try {
-        const { error } = await supabaseClient.rpc('cancel_order_by_token', {
+        const { data: cancelRes, error } = await supabaseClient.rpc('cancel_order_by_token', {
           p_order_number: currentOrderNumber,
           p_tracking_token: currentToken
         });
@@ -238,7 +239,16 @@
         App.playStatusChime('iptal');
         App.showToast('Siparişiniz iptal edildi.', 4000);
         stopPolling();
-        await fetchOrder(false);
+
+        // Ekranı anında "Siparişiniz İptal Edildi." olarak güncelle
+        if (lastOrder) {
+          lastOrder = Object.assign({}, lastOrder, {
+            status: 'iptal',
+            updated_at: (cancelRes && cancelRes.updated_at) || new Date().toISOString()
+          });
+          renderOrder(lastOrder);
+        }
+        await fetchOrder(false, true);
       } catch (err) {
         errEl.textContent = err.message || 'Sipariş iptal edilemedi. Lütfen tekrar deneyin.';
         errEl.classList.add('visible');
@@ -266,7 +276,7 @@
     `;
   }
 
-  async function fetchOrder(notifyOnChange) {
+  async function fetchOrder(notifyOnChange, forceRender = false) {
     if (!supabaseClient || !currentOrderNumber || !currentToken) return null;
     const { data, error } = await supabaseClient.rpc('get_order_by_token', {
       p_order_number: currentOrderNumber,
@@ -293,8 +303,9 @@
     }
 
     lastStatus = data.status;
+    lastOrder = data;
     const confirmOpen = Boolean(document.querySelector('#cancelConfirmBox.open'));
-    if (statusChanged || !confirmOpen) {
+    if (forceRender || statusChanged || !confirmOpen) {
       renderOrder(data);
     }
 
