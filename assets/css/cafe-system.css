@@ -882,6 +882,69 @@ img { display: block; max-width: 100%; }
   justify-content: space-between;
   align-items: center;
 }
+.btn-danger-outline {
+  background: var(--ivory);
+  color: var(--danger);
+  border: 1.5px solid rgba(155, 54, 42, 0.36);
+}
+.btn-danger-outline:hover:not(:disabled) {
+  background: var(--danger-bg);
+  border-color: var(--danger);
+}
+.btn-danger {
+  background: var(--danger);
+  color: var(--ivory);
+}
+.btn-danger:hover:not(:disabled) {
+  background: #7D291F;
+}
+.btn-danger:disabled,
+.btn-danger-outline:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.cancel-section {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px dashed var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cancel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cancel-hint {
+  font-size: 0.82rem;
+  color: var(--walnut-muted);
+  line-height: 1.45;
+}
+.cancel-confirm-box {
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--danger-bg);
+  border: 1px solid rgba(155, 54, 42, 0.28);
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+}
+.cancel-confirm-box.open { display: flex; }
+.cancel-confirm-box p {
+  font-size: 0.88rem;
+  color: #70231B;
+  line-height: 1.48;
+  font-weight: 500;
+}
+.cancel-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+}
 
 /* Lookup box */
 .lookup-card {
@@ -957,6 +1020,10 @@ img { display: block; max-width: 100%; }
   .cart-line { flex-wrap: wrap; align-items: center; }
   .track-actions { flex-direction: column; align-items: stretch; }
   .track-actions .btn { width: 100%; }
+  .cancel-row { flex-direction: column; align-items: stretch; }
+  .cancel-row .btn,
+  .cancel-confirm-actions .btn { width: 100%; }
+  .cancel-confirm-actions { flex-direction: column-reverse; }
   .lookup-card .btn { width: 100%; }
 }
 

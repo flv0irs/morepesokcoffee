@@ -164,12 +164,93 @@
           <span>${App.formatTRY(order.total_amount)}</span>
         </div>
 
+        ${(order.status === 'yeni' || order.status === 'alindi') ? `
+          <div class="cancel-section" id="cancelSection">
+            <div class="cancel-row" id="cancelPromptRow">
+              <span class="cancel-hint">Siparişiniz hazırlanmaya başlamadan önce iptal edebilirsiniz.</span>
+              <button type="button" class="btn btn-danger-outline" id="openCancelBtn">Siparişi İptal Et</button>
+            </div>
+            <div class="cancel-confirm-box" id="cancelConfirmBox" role="alertdialog" aria-label="Sipariş iptal onayı">
+              <p><strong>${App.escapeHtml(order.order_number)}</strong> numaralı siparişinizi iptal etmek istediğinize emin misiniz?</p>
+              <div class="cancel-confirm-actions">
+                <button type="button" class="btn btn-secondary" id="abortCancelBtn">Vazgeç</button>
+                <button type="button" class="btn btn-danger" id="confirmCancelBtn">Evet, İptal Et</button>
+              </div>
+            </div>
+            <div class="cart-error" id="cancelError" role="alert"></div>
+          </div>
+        ` : ''}
+
         <div class="track-actions">
           <a href="siparis.html?masa=${encodeURIComponent(order.table_number)}" class="btn btn-primary">Yeni Sipariş Ver</a>
           <a href="index.html" class="btn btn-secondary">Anasayfaya Dön</a>
         </div>
       </article>
     `;
+
+    bindCancelHandlers();
+  }
+
+  let cancelling = false;
+
+  function bindCancelHandlers() {
+    const openBtn = document.getElementById('openCancelBtn');
+    const promptRow = document.getElementById('cancelPromptRow');
+    const confirmBox = document.getElementById('cancelConfirmBox');
+    const abortBtn = document.getElementById('abortCancelBtn');
+    const confirmBtn = document.getElementById('confirmCancelBtn');
+    const errEl = document.getElementById('cancelError');
+    if (!openBtn || !confirmBox || !abortBtn || !confirmBtn) return;
+
+    openBtn.addEventListener('click', () => {
+      errEl.classList.remove('visible');
+      promptRow.style.display = 'none';
+      confirmBox.classList.add('open');
+      confirmBtn.focus();
+    });
+
+    abortBtn.addEventListener('click', () => {
+      if (cancelling) return;
+      errEl.classList.remove('visible');
+      confirmBox.classList.remove('open');
+      promptRow.style.display = 'flex';
+    });
+
+    confirmBtn.addEventListener('click', async () => {
+      if (cancelling || !supabaseClient || !currentOrderNumber || !currentToken) return;
+      cancelling = true;
+      confirmBtn.disabled = true;
+      abortBtn.disabled = true;
+      confirmBtn.textContent = 'İptal Ediliyor...';
+      errEl.classList.remove('visible');
+
+      try {
+        const { error } = await supabaseClient.rpc('cancel_order_by_token', {
+          p_order_number: currentOrderNumber,
+          p_tracking_token: currentToken
+        });
+        if (error) {
+          throw new Error(error.message || 'Sipariş iptal edilemedi.');
+        }
+
+        App.unlockAudio();
+        lastStatus = 'iptal';
+        App.playStatusChime('iptal');
+        App.showToast('Siparişiniz iptal edildi.', 4000);
+        stopPolling();
+        await fetchOrder(false);
+      } catch (err) {
+        errEl.textContent = err.message || 'Sipariş iptal edilemedi. Lütfen tekrar deneyin.';
+        errEl.classList.add('visible');
+        confirmBtn.disabled = false;
+        abortBtn.disabled = false;
+        confirmBtn.textContent = 'Evet, İptal Et';
+        // Durum bu sırada değişmiş olabilir (ör. hazırlanmaya başlamışsa) — güncel durumu çek
+        setTimeout(() => fetchOrder(true), 1200);
+      } finally {
+        cancelling = false;
+      }
+    });
   }
 
   function renderMissing(message) {
@@ -202,7 +283,8 @@
       return null;
     }
 
-    if (notifyOnChange && lastStatus && lastStatus !== data.status) {
+    const statusChanged = lastStatus !== data.status;
+    if (notifyOnChange && lastStatus && statusChanged) {
       const meta = STATUS_META[data.status] || STATUS_META.yeni;
       App.showToast(meta.title, 4500);
       if (['alindi', 'hazirlaniyor', 'hazirlandi', 'tamamlandi', 'iptal'].includes(data.status)) {
@@ -211,7 +293,10 @@
     }
 
     lastStatus = data.status;
-    renderOrder(data);
+    const confirmOpen = Boolean(document.querySelector('#cancelConfirmBox.open'));
+    if (statusChanged || !confirmOpen) {
+      renderOrder(data);
+    }
 
     if (data.status === 'tamamlandi' || data.status === 'iptal') {
       stopPolling();
