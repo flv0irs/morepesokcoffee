@@ -14,6 +14,8 @@
     supabase: null,
     configured: false,
     menuLoaded: false,
+    storeOpen: true,
+    closedMessage: 'İşletmemiz şu anda kapalıdır. Açılış saatlerimizde tekrar bekleriz.',
     tables: [1, 2, 3, 4, 5, 6],
     selectedTable: null,
     qrLocked: false,
@@ -29,6 +31,8 @@
 
   // DOM
   const setupBanner = document.getElementById('setupBanner');
+  const closedStoreBanner = document.getElementById('closedStoreBanner');
+  const closedStoreMessage = document.getElementById('closedStoreMessage');
   const qrLockedBar = document.getElementById('qrLockedBar');
   const tableSelectorWrap = document.getElementById('tableSelectorWrap');
   const tablesGrid = document.getElementById('tablesGrid');
@@ -310,9 +314,11 @@
     mobileCartSummary.textContent = totalQty + ' ürün' + (state.selectedTable ? ' • Masa ' + state.selectedTable : '');
     mobileCartTotal.textContent = App.formatTRY(totalAmount);
 
-    submitBtn.disabled = state.submitting || totalQty === 0 || !state.selectedTable || !state.configured || !state.menuLoaded;
+    submitBtn.disabled = state.submitting || totalQty === 0 || !state.selectedTable || !state.configured || !state.menuLoaded || !state.storeOpen;
     if (!state.configured) {
       submitBtn.textContent = 'Supabase Bağlantısı Bekleniyor';
+    } else if (!state.storeOpen) {
+      submitBtn.textContent = 'İşletmemiz Şu Anda Kapalı';
     } else if (!state.menuLoaded) {
       submitBtn.textContent = 'Menü Yükleniyor...';
     } else if (state.submitting) {
@@ -320,6 +326,26 @@
     } else {
       submitBtn.innerHTML = '<span>Siparişi Onayla</span><span>• ' + App.formatTRY(totalAmount) + '</span>';
     }
+  }
+
+  function renderStoreBanner() {
+    if (!closedStoreBanner || !closedStoreMessage) return;
+    closedStoreBanner.classList.toggle('visible', !state.storeOpen);
+    closedStoreMessage.textContent = state.closedMessage || 'İşletmemiz şu anda kapalıdır. Açılış saatlerimizde tekrar bekleriz.';
+  }
+
+  async function loadStoreStatus() {
+    if (!state.supabase) return;
+    const { data, error } = await state.supabase
+      .from('store_settings')
+      .select('is_open, closed_message')
+      .eq('id', 1)
+      .maybeSingle();
+    if (error || !data) return;
+    state.storeOpen = Boolean(data.is_open);
+    state.closedMessage = data.closed_message || 'İşletmemiz şu anda kapalıdır. Açılış saatlerimizde tekrar bekleriz.';
+    renderStoreBanner();
+    renderCart();
   }
 
   function changeQty(rawItemId, delta) {
@@ -397,6 +423,15 @@
       .on('postgres_changes', { event: '*', schema: 'public', table: 'menu_categories' }, () => {
         loadMenuFromSupabase();
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'store_settings' }, (payload) => {
+        if (payload.new) {
+          state.storeOpen = Boolean(payload.new.is_open);
+          state.closedMessage = payload.new.closed_message || state.closedMessage;
+          renderStoreBanner();
+          renderCart();
+          App.showToast(state.storeOpen ? 'İşletmemiz tekrar açıldı, sipariş verebilirsiniz!' : 'İşletmemiz şu anda kapalıdır.', 4000);
+        }
+      })
       .subscribe();
   }
 
@@ -405,6 +440,11 @@
 
     if (!state.configured || !state.supabase) {
       cartErrorEl.textContent = 'Gerçek sipariş kaydı için Supabase URL ve anon anahtarınızı yapılandırın (KURULUM_VE_VERCEL_REHBERI.md).';
+      cartErrorEl.classList.add('visible');
+      return;
+    }
+    if (!state.storeOpen) {
+      cartErrorEl.textContent = state.closedMessage || 'İşletmemiz şu anda kapalıdır. Yeni sipariş alınmamaktadır.';
       cartErrorEl.classList.add('visible');
       return;
     }
@@ -601,7 +641,7 @@
       renderTables();
     }
 
-    await loadMenuFromSupabase();
+    await Promise.all([loadStoreStatus(), loadMenuFromSupabase()]);
     subscribeMenuRealtime();
   }
 

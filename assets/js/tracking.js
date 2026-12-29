@@ -186,10 +186,129 @@
           <a href="siparis.html?masa=${encodeURIComponent(order.table_number)}" class="btn btn-primary">Yeni Sipariş Ver</a>
           <a href="index.html" class="btn btn-secondary">Anasayfaya Dön</a>
         </div>
+
+        ${order.status === 'tamamlandi' ? buildReviewSectionHtml(order) : ''}
       </article>
     `;
 
     bindCancelHandlers();
+    bindReviewHandlers();
+  }
+
+  function buildReviewStarsStatic(rating) {
+    const r = Math.max(0, Math.min(5, Math.round(Number(rating) || 0)));
+    let s = '';
+    for (let i = 1; i <= 5; i++) {
+      s += i <= r ? '<span>★</span>' : '<span class="empty">★</span>';
+    }
+    return s;
+  }
+
+  function buildReviewSectionHtml(order) {
+    if (order.review && order.review.rating) {
+      return `
+        <div class="review-done-box" aria-live="polite">
+          <strong>Teşekkürler, değerlendirmeniz alındı!</strong>
+          <div class="review-stars-static" aria-label="${App.escapeHtml(order.review.rating)} yıldız">${buildReviewStarsStatic(order.review.rating)}</div>
+          ${order.review.comment
+            ? `<p style="font-size:0.9rem;color:var(--espresso-soft);overflow-wrap:break-word;">${App.escapeHtml(order.review.comment)}</p>`
+            : '<p style="font-size:0.84rem;color:var(--walnut-muted);">Puanınız için teşekkür ederiz.</p>'}
+        </div>
+      `;
+    }
+    return `
+      <section class="review-section" id="reviewSection" aria-label="Sipariş Değerlendirmesi">
+        <h3>Deneyiminizi Değerlendirin</h3>
+        <p>MorepesokCoffee deneyiminize 1–5 yıldız arasında puan verip isteğe bağlı yorum bırakabilirsiniz.</p>
+        <form id="reviewForm" novalidate style="display:flex;flex-direction:column;gap:12px;">
+          <div class="star-picker" id="starPicker" role="radiogroup" aria-label="Yıldız puanı">
+            ${[1, 2, 3, 4, 5].map(n => `
+              <button type="button" class="star-btn" data-star="${n}" role="radio" aria-checked="false" aria-label="${n} yıldız">★</button>
+            `).join('')}
+            <span id="starHint" style="font-size:0.84rem;color:var(--walnut-muted);margin-left:4px;">Puan seçin</span>
+          </div>
+          <textarea id="reviewComment" class="review-comment-input" maxlength="500" placeholder="İsteğe bağlı yorumunuz (kahve, lezzet, servis...)"></textarea>
+          <div class="cart-error" id="reviewError" role="alert"></div>
+          <div>
+            <button type="submit" class="btn btn-accent" id="submitReviewBtn">Değerlendirmeyi Gönder</button>
+          </div>
+        </form>
+      </section>
+    `;
+  }
+
+  let selectedRating = 0;
+  let submittingReview = false;
+
+  function bindReviewHandlers() {
+    const form = document.getElementById('reviewForm');
+    const picker = document.getElementById('starPicker');
+    const hint = document.getElementById('starHint');
+    const commentEl = document.getElementById('reviewComment');
+    const errEl = document.getElementById('reviewError');
+    const btn = document.getElementById('submitReviewBtn');
+    if (!form || !picker || !btn) return;
+
+    const labels = ['', 'Geliştirilmeli', 'Fena değil', 'İyiydi', 'Çok iyiydi', 'Harikaydı!'];
+    selectedRating = 0;
+
+    picker.addEventListener('click', e => {
+      const star = e.target.closest('.star-btn');
+      if (!star) return;
+      selectedRating = Number(star.dataset.star);
+      errEl.classList.remove('visible');
+      picker.querySelectorAll('.star-btn').forEach(b => {
+        const val = Number(b.dataset.star);
+        b.classList.toggle('active', val <= selectedRating);
+        b.setAttribute('aria-checked', String(val === selectedRating));
+      });
+      hint.textContent = selectedRating + ' / 5 — ' + (labels[selectedRating] || '');
+    });
+
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (submittingReview) return;
+      errEl.classList.remove('visible');
+      if (selectedRating < 1 || selectedRating > 5) {
+        errEl.textContent = 'Lütfen önce 1 ile 5 arasında bir yıldız seçin.';
+        errEl.classList.add('visible');
+        return;
+      }
+
+      submittingReview = true;
+      btn.disabled = true;
+      btn.textContent = 'Gönderiliyor...';
+      try {
+        const { data, error } = await supabaseClient.rpc('submit_order_review', {
+          p_order_number: currentOrderNumber,
+          p_tracking_token: currentToken,
+          p_rating: selectedRating,
+          p_comment: (commentEl.value || '').trim().slice(0, 500)
+        });
+        if (error) throw new Error(error.message || 'Değerlendirme gönderilemedi.');
+
+        if (lastOrder) {
+          lastOrder = Object.assign({}, lastOrder, {
+            review: data || {
+              rating: selectedRating,
+              comment: (commentEl.value || '').trim(),
+              created_at: new Date().toISOString()
+            }
+          });
+          renderOrder(lastOrder);
+        } else {
+          await fetchOrder(false, true);
+        }
+        App.showToast('Değerlendirmeniz için teşekkür ederiz!', 4200);
+      } catch (err) {
+        errEl.textContent = err.message || 'Değerlendirme gönderilemedi.';
+        errEl.classList.add('visible');
+        btn.disabled = false;
+        btn.textContent = 'Değerlendirmeyi Gönder';
+      } finally {
+        submittingReview = false;
+      }
+    });
   }
 
   let cancelling = false;

@@ -1984,6 +1984,9 @@
             <p class="section-subtitle">
               Sıcak kahvelerden serinletici soğuk içeceklere, el yapımı tatlılardan taze pastalar ve atıştırmalıklara kadar tüm kategorilerimizi keşfedin.
             </p>
+            <div id="landingClosedBanner" style="display:none;margin-top:16px;padding:12px 16px;border-radius:14px;background:#FCECE9;border:1px solid rgba(155,54,42,0.3);color:#9B362A;font-size:0.88rem;line-height:1.45;max-width:560px;">
+              <strong>Şu Anda Kapalıyız:</strong> <span id="landingClosedText">Yeni sipariş alımı geçici olarak durdurulmuştur.</span>
+            </div>
             <div style="display:flex; flex-wrap:wrap; gap:12px; margin-top:20px;">
               <a href="siparis.html" class="btn btn-accent">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
@@ -2767,10 +2770,22 @@
 
         await refreshMenuFromDb();
 
+        const closedBanner = document.getElementById('landingClosedBanner');
+        const closedText = document.getElementById('landingClosedText');
+        function applyStoreState(row) {
+          if (!closedBanner || !closedText || !row) return;
+          const isOpen = Boolean(row.is_open);
+          closedBanner.style.display = isOpen ? 'none' : 'block';
+          closedText.textContent = row.closed_message || 'İşletmemiz şu anda kapalıdır. Açılış saatlerimizde tekrar bekleriz.';
+        }
+        const { data: stData } = await sb.client.from('store_settings').select('is_open, closed_message').eq('id', 1).maybeSingle();
+        if (stData) applyStoreState(stData);
+
         sb.client
           .channel('landing-menu-live-sync')
           .on('postgres_changes', { event: '*', schema: 'public', table: 'menu_items' }, refreshMenuFromDb)
           .on('postgres_changes', { event: '*', schema: 'public', table: 'menu_categories' }, refreshMenuFromDb)
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'store_settings' }, (payload) => applyStoreState(payload.new))
           .subscribe();
       })();
     })();
